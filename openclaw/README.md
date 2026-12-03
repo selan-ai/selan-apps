@@ -33,22 +33,21 @@ or 26.1 or later, and `npm`.
 ## What `run.sh` does
 
 1. Reads your company's models from `$SELAN_GATEWAY/selan/settings`.
-2. Writes them into OpenClaw's config as two model providers on the Anthropic Messages endpoint
-   at `$SELAN_GATEWAY/anthropic`: `selan-claude` with the Claude models and `selan` with every
-   other one. The UI's model picker shows them as "Selan Claude" and "Selan". A provider with no
-   models is removed. It is written again at every launch, so a model your company adds arrives
-   at the next one; the rest of the config is yours and is kept.
+2. Writes every one of them but Claude into OpenClaw's config as the `selan` model provider on
+   the Anthropic Messages endpoint at `$SELAN_GATEWAY/anthropic`, shown as "Selan" in the UI's
+   model picker, and removes the `selan-claude` provider earlier launches wrote. It is written
+   again at every launch, so a model your company adds arrives at the next one; the rest of the
+   config is yours and is kept.
 3. Sets the default model: `SELAN_APP_MODEL` when it is set ([the contract](../README.md#the-contract)),
-   otherwise your company's first model. An id the settings do not list stops `run.sh` before
-   OpenClaw starts. A chat can switch models in the picker; that changes only that chat.
+   otherwise your company's first model that is not Claude. An id the settings do not list, a
+   Claude model, or settings with no model but Claude stop `run.sh` before OpenClaw starts. A chat
+   can switch models in the picker; that changes only that chat.
 4. Starts `openclaw gateway` with the token in its environment as `SELAN_OPENCLAW_TOKEN`.
 
-Claude has a provider of its own because of how OpenClaw treats a billing error. Claude served
-from a Claude subscription answers OpenClaw with Anthropic's "Third-party apps now draw from your
-extra usage" (HTTP 400), and OpenClaw then disables that provider's key for ten minutes, longer
-if it happens again. With one provider, one Claude chat would stop every model; with two, it
-stops only Claude, and chats on the other models carry on. Pick a non-Claude model if your
-company's Claude comes from a subscription.
+Claude is left out because Anthropic answers third-party apps such as OpenClaw from extra usage
+alone (HTTP 400 "Third-party apps now draw from your extra usage"), and OpenClaw takes that as a
+billing error and stops the provider for ten minutes and more. Selan's ids for other makers'
+models start `claude-selan-` and are not Claude.
 
 ## Behind Selan's proxy
 

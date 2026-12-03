@@ -20,16 +20,22 @@ curl -fsSL https://raw.githubusercontent.com/selan-ai/selan-apps/main/hermes/ins
 ~/.selan/apps/hermes/run.sh chat
 ```
 
-Everything after `run.sh` goes to `hermes`: `run.sh chat -m gpt-6-luna -q "hello"`. Needs `curl` and
+Everything after `run.sh` goes to `hermes`: `run.sh chat -m claude-selan-openai-gpt-6-luna -q "hello"`. Needs `curl` and
 `git`; the installer fetches `uv` and Python itself if you have none.
 
 ## The model
 
 `run.sh` writes Hermes's default model (`model.default` in `config.yaml`) at every launch: your
-company's first picker model, or `SELAN_APP_MODEL` when it is set ([the contract](../README.md#the-contract)).
-That is the model `chat` and the dashboard's Chat tab start with; a restart with another
-`SELAN_APP_MODEL` switches it. An id your company's settings do not list stops `run.sh` before
-Hermes starts. `-m` on the command line still wins for that one command.
+company's first picker model that is not Claude, or `SELAN_APP_MODEL` when it is set
+([the contract](../README.md#the-contract)). That is the model `chat` and the dashboard's Chat tab
+start with; a restart with another `SELAN_APP_MODEL` switches it. An id your company's settings do
+not list, a Claude model, or settings with no model but Claude stop `run.sh` before Hermes starts.
+`-m` on the command line still wins for that one command.
+
+Claude is left out because Anthropic answers third-party apps such as Hermes from extra usage
+alone: HTTP 400 "Third-party apps now draw from your extra usage, not your plan limits", which
+Hermes shows as "Anthropic rejected this request as malformed". Selan's ids for other makers'
+models start `claude-selan-` and are not Claude.
 
 ## Behind Selan's proxy
 
@@ -89,10 +95,6 @@ starts `hermes`.
 
 ## Notes
 
-- Claude served from a Claude subscription does not answer: Anthropic replies HTTP 400 with "Third-party
-  apps now draw from your extra usage, not your plan limits", and Hermes shows it as "Anthropic rejected
-  this request as malformed", followed by that message. Use a company whose Claude runs on an API key,
-  or a non-Claude model.
 - `config.yaml` is written again at every launch, so changes to your company's models,
   connectors and marketplaces arrive at the next one. Edit Hermes's behaviour through
   `hermes config`, not by editing that file.

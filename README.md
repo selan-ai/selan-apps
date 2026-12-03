@@ -67,7 +67,7 @@ The scripts read the company's models, connectors and plugin marketplaces from
 `$SELAN_GATEWAY/selan/settings` with the token, so both ways in get the same ones.
 
 `SELAN_APP_MODEL` is the model the app's agents use, such as `claude-opus-5-5`: one of the
-`pickerModels` in those settings. Any other id makes `run.sh` exit non-zero with one line saying
+`pickerModels` in those settings, and for Hermes and OpenClaw one that is not Claude. Any other id makes `run.sh` exit non-zero with one line saying
 so, before the app starts. It is applied at every launch, so starting again with another id
 switches the app over, agents the app already has included. Selan's Agents tab sets it from the
 model a person picks. Each app's README says what it does with it.
@@ -79,10 +79,12 @@ model a person picks. Each app's README says what it does with it.
   app's own default home. The token is not written to disk unless the app has to hold a key; that
   app's README says so in its first lines.
 - The endpoint is the Anthropic Messages format at `$SELAN_GATEWAY/anthropic`.
-- Claude served from a Claude subscription: Hermes gets Anthropic's "Third-party apps now draw from
-  your extra usage" message (HTTP 400) instead of an answer. OpenClaw gets it too, and then stops
-  only its Claude models for ten minutes or more; its other models still answer. Paperclip's Claude
-  Code agents and OpenHands are answered normally.
+- Hermes and OpenClaw run only on the company's models that are not Claude. Anthropic answers
+  third-party apps from extra usage alone ("Third-party apps now draw from your extra usage", HTTP
+  400), so their `run.sh` leaves Claude out of the models it writes, defaults to the first other
+  one, and stops on a Claude `SELAN_APP_MODEL`. Selan's ids for other makers' models start
+  `claude-selan-` and are not Claude. Paperclip's Claude Code agents and OpenHands use Claude as
+  before.
 
 ## Behind a proxy
 
