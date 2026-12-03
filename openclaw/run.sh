@@ -10,7 +10,9 @@
 # Needs SELAN_TOKEN. Asks the gateway for the company's models, writes OpenClaw's config
 # from them (a reference to the token, never the token), and starts openclaw with the
 # token in its environment only. SELAN_APP_MODEL, if set, is the default model instead of
-# the company's first.
+# the company's first. Claude is left out: Anthropic answers third-party apps such as
+# OpenClaw from extra usage alone (HTTP 400 "Third-party apps now draw from your extra
+# usage"), so OpenClaw runs on the company's other models.
 set -euo pipefail
 
 : "${SELAN_TOKEN:?SELAN_TOKEN is not set: export a selanct_ API token, minted by an owner at control.selan.ai > Settings > API tokens}"
@@ -62,15 +64,18 @@ settings="$(printf 'header = "Authorization: Bearer %s"\n' "$SELAN_TOKEN" \
   || { echo "could not read company settings from $SELAN_GATEWAY/selan/settings" >&2; exit 1; }
 
 # The model the host picked (Selan's Agents tab), checked against the company's picker models
-# before anything starts. Unset, OpenClaw defaults to the first of them.
+# that are not Claude before anything starts. Unset, OpenClaw defaults to the first of them.
+# Selan's own ids for other makers' models start claude-selan- and are not Claude.
 SELAN_APP_MODEL="${SELAN_APP_MODEL:-}"
-if [ -n "$SELAN_APP_MODEL" ]; then
-  SELAN_SETTINGS="$settings" node -e '
+SELAN_SETTINGS="$settings" node -e '
+const picked = process.argv[1];
+const claude = (id) => id.startsWith("claude-") && !id.startsWith("claude-selan-");
 const ids = (JSON.parse(process.env.SELAN_SETTINGS).pickerModels || []).map((m) => m.id);
-process.exit(ids.includes(process.argv[1]) ? 0 : 1);
-' "$SELAN_APP_MODEL" \
-    || { echo "SELAN_APP_MODEL $SELAN_APP_MODEL is not one of the company's models in its Selan settings" >&2; exit 1; }
-fi
+const fail = (line) => { process.stderr.write(line + "\n"); process.exit(1); };
+if (picked && claude(picked)) fail("SELAN_APP_MODEL " + picked + " is a Claude model: OpenClaw runs only on the other models in your Selan settings, as Anthropic answers third-party apps from extra usage alone");
+if (picked && !ids.includes(picked)) fail("SELAN_APP_MODEL " + picked + " is not one of the company\x27s models in its Selan settings");
+if (!ids.some((id) => !claude(id))) fail("your Selan settings have no model but Claude, and OpenClaw runs only on the others: switch one on at control.selan.ai > Settings > Models");
+' "$SELAN_APP_MODEL" || exit 1
 
 # On loopback, for the person at this machine: a password made once here and kept in
 # gateway/password (owner only), which the Control UI asks for.
@@ -92,37 +97,20 @@ else
 fi
 export SELAN_OPENCLAW_TOKEN="$SELAN_TOKEN"
 
-# One validated write of everything Selan owns in openclaw.json: two model providers on the
-# Anthropic Messages endpoint, the default model and, when this launch serves the Gateway, its
-# bind, port, sign-in and public address (a command run beside a Gateway that is already up
-# must not move it). Objects merge, so what you change elsewhere in OpenClaw stays; "null"
-# removes a key. The token is only named.
-#
-# Claude has a provider of its own, "selan-claude", and every other model is in "selan". OpenClaw
-# disables a provider for ten minutes and more on a billing error, and Claude served from a Claude
-# subscription answers OpenClaw with one (Anthropic's "extra usage" 400). With one provider that
-# would stop every model; with two it stops Claude alone. A provider with no models is removed.
+# One validated write of everything Selan owns in openclaw.json: the "selan" model provider on
+# the Anthropic Messages endpoint with every picker model but Claude, the default model and, when
+# this launch serves the Gateway, its bind, port, sign-in and public address (a command run beside
+# a Gateway that is already up must not move it). Objects merge, so what you change elsewhere in
+# OpenClaw stays; "null" removes a key, here the "selan-claude" provider earlier launches wrote.
+# The token is only named.
 SELAN_SETTINGS="$settings" SELAN_APP_MODEL="$SELAN_APP_MODEL" node -e '
 const [gateway, bind, port, publicUrl, serve] = process.argv.slice(1);
 const behindProxy = bind === "lan";
 const settings = JSON.parse(process.env.SELAN_SETTINGS);
-const models = settings.pickerModels || [];
 const claude = (id) => id.startsWith("claude-") && !id.startsWith("claude-selan-");
+const models = (settings.pickerModels || []).filter((m) => !claude(m.id));
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const primary = process.env.SELAN_APP_MODEL || (models[0] || {}).id;
-const provider = (claudeModels) => {
-  const listed = models.filter((m) => claude(m.id) === claudeModels);
-  return listed.length === 0 ? null : {
-    baseUrl: gateway + "/anthropic",
-    apiKey: "${SELAN_OPENCLAW_TOKEN}",
-    api: "anthropic-messages",
-    models: listed.map((m) => ({
-      id: m.id, name: m.displayName, reasoning: claudeModels,
-      input: claudeModels ? ["text", "image"] : ["text"],
-      cost: zero, contextWindow: settings.contextLimit || 200000, maxTokens: 32000,
-    })),
-  };
-};
+const primary = process.env.SELAN_APP_MODEL || models[0].id;
 process.stdout.write(JSON.stringify({
   ...(serve === "serve" ? { gateway: {
     mode: "local", bind, port: Number(port),
@@ -137,11 +125,20 @@ process.stdout.write(JSON.stringify({
   } } : {}),
   models: {
     mode: "merge",
-    providers: { selan: provider(false), "selan-claude": provider(true) },
+    providers: {
+      selan: {
+        baseUrl: gateway + "/anthropic",
+        apiKey: "${SELAN_OPENCLAW_TOKEN}",
+        api: "anthropic-messages",
+        models: models.map((m) => ({
+          id: m.id, name: m.displayName, reasoning: false, input: ["text"],
+          cost: zero, contextWindow: settings.contextLimit || 200000, maxTokens: 32000,
+        })),
+      },
+      "selan-claude": null,
+    },
   },
-  ...(primary ? { agents: { defaults: { model: {
-    primary: (claude(primary) ? "selan-claude/" : "selan/") + primary,
-  } } } } : {}),
+  agents: { defaults: { model: { primary: "selan/" + primary } } },
 }));
 ' "$SELAN_GATEWAY" "$BIND" "$PORT" "$SELAN_APP_PUBLIC_URL" "$([ "$#" -eq 0 ] && echo serve || echo args)" \
   | "$OPENCLAW" config patch --stdin >/dev/null

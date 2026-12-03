@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the single-quoted programs for python and node are meant to stay unexpanded
 # Starts Hermes Agent on your company's Selan accounts. Arguments go to hermes:
-#   run.sh chat            run.sh chat -m claude-sonnet-5-5 -q "hello"
+#   run.sh chat            run.sh chat -m claude-selan-openai-gpt-6-luna -q "hello"
 # With SELAN_APP_PORT set and no arguments, it serves Hermes's web dashboard on
 # 0.0.0.0:$SELAN_APP_PORT instead, for Selan's proxy, with SELAN_APP_PASSWORD (if set)
 # as its password.
@@ -9,7 +9,9 @@
 # Needs SELAN_TOKEN. Asks the gateway for the company's models, connectors and plugin
 # marketplaces, writes Hermes's config.yaml from them (references to the token, never
 # the token), and starts hermes with the token in its environment only. SELAN_APP_MODEL,
-# if set, is the default model instead of the company's first.
+# if set, is the default model instead of the company's first. Claude is left out: Anthropic
+# answers third-party apps such as Hermes from extra usage alone (HTTP 400 "Third-party apps
+# now draw from your extra usage"), so Hermes runs on the company's other models.
 set -euo pipefail
 
 : "${SELAN_TOKEN:?SELAN_TOKEN is not set: export a selanct_ API token, minted by an owner at control.selan.ai > Settings > API tokens}"
@@ -66,16 +68,24 @@ settings="$(printf 'header = "Authorization: Bearer %s"\n' "$SELAN_TOKEN" \
   | curl -fsS --max-time 15 -K - "$SELAN_GATEWAY/selan/settings")" \
   || { echo "could not read company settings from $SELAN_GATEWAY/selan/settings" >&2; exit 1; }
 
-# The model the host picked (Selan's Agents tab), checked against the company's picker models
-# before anything starts. Unset, Hermes defaults to the first of them.
-SELAN_APP_MODEL="${SELAN_APP_MODEL:-}"
-if [ -n "$SELAN_APP_MODEL" ]; then
-  printf '%s' "$settings" | "$PYTHON" -I -c '
+# The model: the one the host picked (Selan's Agents tab), else the company's first picker
+# model that is not Claude, checked before anything starts. Selan's own ids for other makers'
+# models start claude-selan- and are not Claude.
+MODEL="$(printf '%s' "$settings" | "$PYTHON" -I -c '
 import json, sys
-sys.exit(0 if sys.argv[1] in [m.get("id") for m in json.load(sys.stdin).get("pickerModels", [])] else 1)
-' "$SELAN_APP_MODEL" \
-    || { echo "SELAN_APP_MODEL $SELAN_APP_MODEL is not one of the company's models in its Selan settings" >&2; exit 1; }
-fi
+picked = sys.argv[1]
+def claude(i):
+    return i.startswith("claude-") and not i.startswith("claude-selan-")
+ids = [m.get("id", "") for m in json.load(sys.stdin).get("pickerModels", [])]
+if picked and claude(picked):
+    sys.exit("SELAN_APP_MODEL " + picked + " is a Claude model: Hermes runs only on the other models in your Selan settings, as Anthropic answers third-party apps from extra usage alone")
+if picked and picked not in ids:
+    sys.exit("SELAN_APP_MODEL " + picked + " is not one of the company\x27s models in its Selan settings")
+others = [i for i in ids if not claude(i)]
+if not picked and not others:
+    sys.exit("your Selan settings have no model but Claude, and Hermes runs only on the others: switch one on at control.selan.ai > Settings > Models")
+print(picked or others[0])
+' "${SELAN_APP_MODEL:-}")" || exit 1
 
 # Plugin marketplaces the company switched on for the CLI: a shallow clone each.
 while IFS=$'\t' read -r name url; do
@@ -117,10 +127,7 @@ for m in settings.get("pluginMarketplaces", []):
             path = os.path.normpath(os.path.join(root, p["source"]))
             if (path == root or path.startswith(root + os.sep)) and os.path.isdir(path) and "cli" in m.get("apps", []):
                 dirs.append(path)
-config = {"model": {"provider": "anthropic", "base_url": gateway + "/anthropic"}}
-models = settings.get("pickerModels", [])
-if model or models:
-    config["model"]["default"] = model or models[0]["id"]
+config = {"model": {"provider": "anthropic", "base_url": gateway + "/anthropic", "default": model}}
 if servers:
     config["mcp_servers"] = servers
 if dirs:
@@ -128,7 +135,7 @@ if dirs:
 # JSON is YAML.
 with open(os.path.join(home, "config.yaml"), "w") as f:
     json.dump(config, f, indent=2)
-' "$SELAN_GATEWAY" "$HERMES_HOME" "$APP_HOME/marketplaces" "$SELAN_APP_MODEL"
+' "$SELAN_GATEWAY" "$HERMES_HOME" "$APP_HOME/marketplaces" "$MODEL"
 
 export ANTHROPIC_BASE_URL="$SELAN_GATEWAY/anthropic"
 export ANTHROPIC_API_KEY="$SELAN_TOKEN"
