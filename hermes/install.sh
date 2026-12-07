@@ -9,7 +9,7 @@
 set -euo pipefail
 
 # The release this repository has tried. Bump it by pull request.
-HERMES_REF="v0.23.4"
+HERMES_REF="v0.23.6"
 # The mcp extra is what lets Hermes talk to the company's connectors; the anthropic extra is its
 # client for the gateway, which Hermes would otherwise install into an environment of its own
 # at the first chat and then refuse to use from this venv.
